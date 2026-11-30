@@ -6,7 +6,7 @@ namespace Azera\Aop\Interceptor;
 
 use Azera\Aop\Advice\Validate;
 use Azera\Aop\InterceptorInterface;
-use ReflectionMethod;
+use Azera\Aop\Invocation;
 use RuntimeException;
 
 /**
@@ -17,33 +17,34 @@ use RuntimeException;
  * a map of field => error message, empty = valid), or a callable. The
  * interceptor throws a {@see ValidationException} when the validator
  * returns any errors.
+ *
+ * The arguments passed to the validator are keyed by parameter name when
+ * the invocation carries them (always the case for proxied calls), otherwise
+ * positional.
+ *
+ * Requires a {@see Validate} advice on the invocation.
  */
 class ValidateInterceptor implements InterceptorInterface
 {
     /** @var array<string, callable> */
     private array $resolved = [];
 
-    public function intercept(object $target, ReflectionMethod $method, array $args, callable $next): mixed
+    public function intercept(Invocation $invocation, callable $next): mixed
     {
-        $advice    = $this->advice($method);
+        $advice = Support::advice($invocation, Validate::class);
+        [$class, $method] = Support::targetMethod($invocation);
         $validator = $this->resolve($advice->validator);
 
-        $errors = $validator($args);
+        $errors = $validator(Support::namedArgs($invocation));
 
         if (!empty($errors)) {
             throw new ValidationException(
-                sprintf('Validation failed for %s::%s', $target::class, $method->getName()),
+                sprintf('Validation failed for %s::%s', $class, $method),
                 is_array($errors) ? $errors : [],
             );
         }
 
-        return $next($args);
-    }
-
-    private function advice(ReflectionMethod $method): Validate
-    {
-        $attrs = $method->getAttributes(Validate::class);
-        return $attrs[0]->newInstance();
+        return $next($invocation);
     }
 
     private function resolve(string $validator): callable

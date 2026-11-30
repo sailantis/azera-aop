@@ -6,9 +6,9 @@ namespace Azera\Aop\Interceptor;
 
 use Azera\Aop\Advice\Audit;
 use Azera\Aop\InterceptorInterface;
+use Azera\Aop\Invocation;
 use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
-use ReflectionMethod;
 use Throwable;
 
 /**
@@ -17,6 +17,9 @@ use Throwable;
  * Logs a record on success and on failure (the exception is re-thrown
  * after logging). The record includes the action, class, method,
  * selected args, duration, and result (on success).
+ *
+ * Requires an {@see Audit} advice on the invocation. Explicit `Pipeline`
+ * calls carry advice only when passed via `Pipeline::call(..., advice: [Audit::class => ...])`.
  */
 class AuditInterceptor implements InterceptorInterface
 {
@@ -26,48 +29,46 @@ class AuditInterceptor implements InterceptorInterface
         private string $errorLevel = LogLevel::ERROR,
     ) {}
 
-    public function intercept(object $target, ReflectionMethod $method, array $args, callable $next): mixed
+    public function intercept(Invocation $invocation, callable $next): mixed
     {
-        $advice = $this->advice($method);
-        $start  = microtime(true);
+        $advice = Support::advice($invocation, Audit::class);
+        [$class, $method] = Support::targetMethod($invocation);
+        $start = hrtime(true);
 
         try {
-            $result = $next($args);
+            $result = $next($invocation);
             $this->logger->log($this->level, $advice->action, [
-                'class'       => $target::class,
-                'method'      => $method->getName(),
-                'args'        => $this->filterArgs($advice, $args),
-                'duration_ms' => round((microtime(true) - $start) * 1000, 2),
+                'class'       => $class,
+                'method'      => $method,
+                'args'        => $this->filterArgs($advice, $invocation),
+                'duration_ms' => round((hrtime(true) - $start) / 1e6, 2),
                 'result'      => $this->normalizeResult($result),
             ]);
             return $result;
         } catch (Throwable $e) {
             $this->logger->log($this->errorLevel, $advice->action . ' failed', [
-                'class'       => $target::class,
-                'method'      => $method->getName(),
-                'args'        => $this->filterArgs($advice, $args),
-                'duration_ms' => round((microtime(true) - $start) * 1000, 2),
+                'class'       => $class,
+                'method'      => $method,
+                'args'        => $this->filterArgs($advice, $invocation),
+                'duration_ms' => round((hrtime(true) - $start) / 1e6, 2),
                 'error'       => $e->getMessage(),
             ]);
             throw $e;
         }
     }
 
-    private function advice(ReflectionMethod $method): Audit
+    private function filterArgs(Audit $advice, Invocation $invocation): array
     {
-        $attrs = $method->getAttributes(Audit::class);
-        return $attrs[0]->newInstance();
-    }
+        $named = Support::namedArgs($invocation);
 
-    private function filterArgs(Audit $advice, array $args): array
-    {
         if ($advice->logArgs === null) {
-            return $args;
+            return $named;
         }
+
         $filtered = [];
         foreach ($advice->logArgs as $name) {
-            if (array_key_exists($name, $args)) {
-                $filtered[$name] = $args[$name];
+            if (array_key_exists($name, $named)) {
+                $filtered[$name] = $named[$name];
             }
         }
         return $filtered;

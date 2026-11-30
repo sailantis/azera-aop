@@ -6,7 +6,7 @@ namespace Azera\Aop\Interceptor;
 
 use Azera\Aop\Advice\Authorize;
 use Azera\Aop\InterceptorInterface;
-use ReflectionMethod;
+use Azera\Aop\Invocation;
 
 /**
  * Enforces authorization via a `Gate` (from `azera-auth`).
@@ -18,6 +18,8 @@ use ReflectionMethod;
  *
  * The user is resolved from a callable supplied at construction (e.g.
  * `fn() => $ctx->get(AuthManagerInterface::class)->user()`).
+ *
+ * Requires an {@see Authorize} advice on the invocation.
  */
 class AuthorizeInterceptor implements InterceptorInterface
 {
@@ -28,60 +30,59 @@ class AuthorizeInterceptor implements InterceptorInterface
     public function __construct(
         private object $gate,
         private $resolveUser,
-    ) {}
+    ) {
+    }
 
-    public function intercept(object $target, ReflectionMethod $method, array $args, callable $next): mixed
+    public function intercept(Invocation $invocation, callable $next): mixed
     {
-        $advice = $this->advice($method);
+        $advice = Support::advice($invocation, Authorize::class);
+        [$class, $method] = Support::targetMethod($invocation);
         $user   = ($this->resolveUser)();
+        $args   = array_values($invocation->args);
 
         if ($advice->roles !== null) {
             foreach ($advice->roles as $role) {
                 if (!$this->checkAbility('role:' . $role, $user, $args)) {
-                    throw $this->denied($method, $role);
+                    throw $this->denied($class, $method, $role);
                 }
             }
         }
 
         if ($advice->ability !== null) {
             if (!$this->checkAbility($advice->ability, $user, $args)) {
-                throw $this->denied($method, $advice->ability);
+                throw $this->denied($class, $method, $advice->ability);
             }
         }
 
-        return $next($args);
+        return $next($invocation);
     }
 
     private function checkAbility(string $ability, mixed $user, array $args): bool
     {
         if (method_exists($this->gate, 'allows')) {
-            return (bool) $this->gate->allows($ability, $user, ...array_values($args));
+            return (bool) $this->gate->allows($ability, $user, ...$args);
         }
         if (method_exists($this->gate, 'authorize')) {
             try {
-                $this->gate->authorize($ability, $user, ...array_values($args));
+                $this->gate->authorize($ability, $user, ...$args);
                 return true;
             } catch (\Throwable) {
                 return false;
             }
         }
+
         return false;
     }
 
-    private function advice(ReflectionMethod $method): Authorize
+    private function denied(string $class, string $method, string $ability): \Throwable
     {
-        $attrs = $method->getAttributes(Authorize::class);
-        return $attrs[0]->newInstance();
-    }
+        $message = sprintf('Authorization denied for %s::%s (ability: %s)', $class, $method, $ability);
 
-    private function denied(ReflectionMethod $method, string $ability): \Throwable
-    {
         // Use the azera-auth exception when available, else a generic one.
         if (class_exists(\Azera\Auth\Authorization\AuthorizationException::class)) {
-            return new \Azera\Auth\Authorization\AuthorizationException(
-                sprintf('Authorization denied for %s (ability: %s)', $method->getName(), $ability),
-            );
+            return new \Azera\Auth\Authorization\AuthorizationException($message);
         }
-        return new \RuntimeException(sprintf('Authorization denied for %s (ability: %s)', $method->getName(), $ability));
+
+        return new \RuntimeException($message);
     }
 }

@@ -6,9 +6,9 @@ namespace Azera\Aop\Interceptor;
 
 use Azera\Aop\Advice\Trace;
 use Azera\Aop\InterceptorInterface;
+use Azera\Aop\Invocation;
 use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
-use ReflectionMethod;
 use Throwable;
 
 /**
@@ -18,6 +18,8 @@ use Throwable;
  * ms. On exception, the span is marked as errored and the exception is
  * re-thrown. Designed for consumption by tracing instrumentation or
  * simple log-based profiling.
+ *
+ * Requires a {@see Trace} advice on the invocation.
  */
 class TraceInterceptor implements InterceptorInterface
 {
@@ -25,38 +27,34 @@ class TraceInterceptor implements InterceptorInterface
         private LoggerInterface $logger,
         private string $level = LogLevel::DEBUG,
         private string $errorLevel = LogLevel::ERROR,
-    ) {}
+    ) {
+    }
 
-    public function intercept(object $target, ReflectionMethod $method, array $args, callable $next): mixed
+    public function intercept(Invocation $invocation, callable $next): mixed
     {
-        $advice = $this->advice($method);
-        $name   = $advice->name ?? ($target::class . '::' . $method->getName());
-        $start  = microtime(true);
+        $advice = Support::advice($invocation, Trace::class);
+        [$class, $method] = Support::targetMethod($invocation);
+        $name  = $advice->name ?? ($class . '::' . $method);
+        $start = hrtime(true);
 
         $this->logger->log($this->level, 'span.start', ['span' => $name]);
 
         try {
-            $result = $next($args);
+            $result = $next($invocation);
             $this->logger->log($this->level, 'span.end', [
                 'span'        => $name,
-                'duration_ms' => round((microtime(true) - $start) * 1000, 2),
+                'duration_ms' => round((hrtime(true) - $start) / 1e6, 2),
                 'errored'     => false,
             ]);
             return $result;
         } catch (Throwable $e) {
             $this->logger->log($this->errorLevel, 'span.end', [
                 'span'        => $name,
-                'duration_ms' => round((microtime(true) - $start) * 1000, 2),
+                'duration_ms' => round((hrtime(true) - $start) / 1e6, 2),
                 'errored'     => true,
                 'error'       => $e->getMessage(),
             ]);
             throw $e;
         }
-    }
-
-    private function advice(ReflectionMethod $method): Trace
-    {
-        $attrs = $method->getAttributes(Trace::class);
-        return $attrs[0]->newInstance();
     }
 }

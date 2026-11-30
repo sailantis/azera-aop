@@ -28,6 +28,42 @@ Optional companions, needed only by the interceptors that delegate to them:
 
 Each is an independent attribute + interceptor pair. Register with `AppContext::registerInterceptor($adviceClass, $interceptor)` and mark services `#[Advised]`.
 
+These interceptors require matching advice on each invocation; constructor defaults are
+not used. If advice is missing (for example, `Pipeline::call()` without `advice:`), they
+throw a `LogicException` naming the required attribute.
+
+For an explicit `Pipeline::call()`, pass the advice map and provide arguments as
+**named keys** matching the wrapped callable's parameter names. These names also resolve
+placeholders such as `{userId}`:
+
+```php
+use Azera\Aop\Pipeline;
+use Azera\Aop\Advice\Throttle;
+use Azera\Aop\Interceptor\ThrottleInterceptor;
+
+$result = (new Pipeline([new ThrottleInterceptor($limiter)]))
+    ->call(
+        fn(int $userId) => $service->callApi($userId),
+        ['userId' => 5],          // spread as named argument $userId
+        identity: 'api.call',
+        advice: [Throttle::class => new Throttle(key: 'api:{userId}', max: 100, per: 60)],
+    );
+```
+
+A placeholder without a matching argument (such as one used with positional arguments)
+throws a `LogicException` naming the missing parameter instead of sharing one bucket across
+callers.
+
+The proxy path (`#[Advised]` and `registerInterceptor()`) needs no explicit advice map;
+parameter names are embedded in the generated class.
+
+Notes:
+
+- Throttle, idempotent, and bulkhead placeholders use invocation parameter names. Generated
+  proxies embed them; explicit calls must provide matching named arguments.
+- Arguments retain reference semantics, so in-place changes to `$invocation->args` reach
+  the wrapped call.
+
 ## License
 
 MIT.

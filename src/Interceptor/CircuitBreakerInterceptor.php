@@ -6,9 +6,9 @@ namespace Azera\Aop\Interceptor;
 
 use Azera\Aop\Advice\CircuitBreaker;
 use Azera\Aop\InterceptorInterface;
+use Azera\Aop\Invocation;
 use Psr\SimpleCache\CacheInterface;
 use Psr\SimpleCache\InvalidArgumentException;
-use ReflectionMethod;
 use Throwable;
 
 /**
@@ -24,17 +24,21 @@ use Throwable;
  *
  * The counters and state are stored in the PSR-16 cache so the breaker
  * works across processes (PHP-FPM) when the cache is persistent.
+ *
+ * Requires a {@see CircuitBreaker} advice on the invocation.
  */
 class CircuitBreakerInterceptor implements InterceptorInterface
 {
     public function __construct(
         private CacheInterface $cache,
-    ) {}
+    ) {
+    }
 
-    public function intercept(object $target, ReflectionMethod $method, array $args, callable $next): mixed
+    public function intercept(Invocation $invocation, callable $next): mixed
     {
-        $advice = $this->advice($method);
-        $key    = $this->cacheKey($target::class, $method->getName());
+        $advice = Support::advice($invocation, CircuitBreaker::class);
+        [$class, $method] = Support::targetMethod($invocation);
+        $key    = $this->cacheKey($class, $method);
         $state  = $this->readState($key);
 
         if ($state['state'] === 'open') {
@@ -46,15 +50,15 @@ class CircuitBreakerInterceptor implements InterceptorInterface
             } else {
                 throw new CircuitBreakerOpenException(sprintf(
                     'Circuit open for %s::%s (retry in %ds)',
-                    $target::class,
-                    $method->getName(),
+                    $class,
+                    $method,
                     $advice->resetTimeout - $elapsed,
                 ));
             }
         }
 
         try {
-            $result = $next($args);
+            $result = $next($invocation);
 
             // Success resets the breaker.
             $this->writeState($key, ['state' => 'closed', 'failures' => 0, 'opened_at' => 0]);
@@ -74,12 +78,6 @@ class CircuitBreakerInterceptor implements InterceptorInterface
         }
     }
 
-    private function advice(ReflectionMethod $method): CircuitBreaker
-    {
-        $attrs = $method->getAttributes(CircuitBreaker::class);
-        return $attrs[0]->newInstance();
-    }
-
     /** @return array{state: string, failures: int, opened_at: int} */
     private function readState(string $key): array
     {
@@ -88,7 +86,10 @@ class CircuitBreakerInterceptor implements InterceptorInterface
             if (is_array($state) && isset($state['state'])) {
                 return $state;
             }
-        } catch (InvalidArgumentException) {}
+        } catch (InvalidArgumentException) {
+            // fall through to a fresh state
+        }
+
         return ['state' => 'closed', 'failures' => 0, 'opened_at' => 0];
     }
 
@@ -96,7 +97,9 @@ class CircuitBreakerInterceptor implements InterceptorInterface
     {
         try {
             $this->cache->set($key, $state);
-        } catch (InvalidArgumentException) {}
+        } catch (InvalidArgumentException) {
+            // best-effort: the breaker degrades to always-closed on cache failure
+        }
     }
 
     private function cacheKey(string $class, string $method): string

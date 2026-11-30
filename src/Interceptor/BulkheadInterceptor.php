@@ -6,8 +6,8 @@ namespace Azera\Aop\Interceptor;
 
 use Azera\Aop\Advice\Bulkhead;
 use Azera\Aop\InterceptorInterface;
+use Azera\Aop\Invocation;
 use Psr\SimpleCache\CacheInterface;
-use ReflectionMethod;
 
 /**
  * Limits concurrent invocations via a counting semaphore in PSR-16.
@@ -20,17 +20,21 @@ use ReflectionMethod;
  * Note: this is best-effort for single-process or low-concurrency
  * scenarios. For true distributed bulkheads, use an atomic increment
  * (Redis `INCR`).
+ *
+ * Requires a {@see Bulkhead} advice on the invocation.
  */
 class BulkheadInterceptor implements InterceptorInterface
 {
     public function __construct(
         private CacheInterface $cache,
-    ) {}
+    ) {
+    }
 
-    public function intercept(object $target, ReflectionMethod $method, array $args, callable $next): mixed
+    public function intercept(Invocation $invocation, callable $next): mixed
     {
-        $advice = $this->advice($method);
-        $key    = $this->cacheKey($target::class, $method->getName());
+        $advice = Support::advice($invocation, Bulkhead::class);
+        [$class, $method] = Support::targetMethod($invocation);
+        $key    = $this->cacheKey($class, $method);
 
         $current = $this->cache->get($key, 0);
         $current = is_int($current) ? $current : 0;
@@ -38,8 +42,8 @@ class BulkheadInterceptor implements InterceptorInterface
         if ($current >= $advice->max) {
             throw new BulkheadException(sprintf(
                 'Concurrency limit reached for %s::%s (max: %d)',
-                $target::class,
-                $method->getName(),
+                $class,
+                $method,
                 $advice->max,
             ));
         }
@@ -47,18 +51,12 @@ class BulkheadInterceptor implements InterceptorInterface
         $this->cache->set($key, $current + 1, $advice->ttl);
 
         try {
-            return $next($args);
+            return $next($invocation);
         } finally {
             $after = $this->cache->get($key, 1);
             $after = is_int($after) ? $after : 1;
             $this->cache->set($key, max(0, $after - 1), $advice->ttl);
         }
-    }
-
-    private function advice(ReflectionMethod $method): Bulkhead
-    {
-        $attrs = $method->getAttributes(Bulkhead::class);
-        return $attrs[0]->newInstance();
     }
 
     private function cacheKey(string $class, string $method): string
