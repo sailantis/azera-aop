@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-02
+## [0.7.0] - 2026-12-02
 
 Install with `composer require`. This **minor** release follows
 `sailantis/azera-framework` 0.7.0, whose AOP engine replaced the interception model
@@ -50,6 +50,6 @@ minor releases.
 - `Azera\Aop\Advice\Bulkhead` + `BulkheadInterceptor` — concurrency limit via a counting cache key.
 - `Azera\Aop\Advice\Trace` + `TraceInterceptor` — span start/end/duration around the method.
 
-[Unreleased]: https://github.com/sailantis/azera-aop/compare/v0.5.0...HEAD
-[0.5.0]: https://github.com/sailantis/azera-aop/releases/tag/v0.5.0
+[Unreleased]: https://github.com/sailantis/azera-aop/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/sailantis/azera-aop/releases/tag/v0.7.0
 [0.4.2]: https://github.com/sailantis/azera-aop/releases/tag/v0.4.2
