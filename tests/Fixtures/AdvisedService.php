@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Azera\Aop\Tests\Fixtures;
 
+use Azera\Aop\Advised;
 use Azera\Aop\Advice\Audit;
 use Azera\Aop\Advice\Bulkhead;
 use Azera\Aop\Advice\CircuitBreaker;
@@ -16,7 +17,7 @@ use Azera\Aop\Advice\Validate;
  * Fixture service with advice attributes, so tests can obtain real
  * ReflectionMethod objects carrying the attributes for the interceptors.
  */
-class AdvisedService
+class AdvisedService implements Advised
 {
     public int $calls = 0;
 

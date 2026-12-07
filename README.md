@@ -26,7 +26,20 @@ Optional companions, needed only by the interceptors that delegate to them:
 | `AuthorizeInterceptor` | `sailantis/azera-auth` (provides `Gate`) |
 | `ThrottleInterceptor`, `IdempotentInterceptor`, `BulkheadInterceptor`, `CircuitBreakerInterceptor` | a PSR-16 cache; `sailantis/azera-cache` provides the backends |
 
-Each is an independent attribute + interceptor pair. Register with `AppContext::registerInterceptor($adviceClass, $interceptor)` and mark services `#[Advised]`.
+Each is an independent attribute + interceptor pair. Register with `AppContext::registerInterceptor($adviceClass, $interceptor)` and mark services with the `Azera\Aop\Advised` interface:
+
+```php
+use Azera\Aop\Advised;
+use Azera\Aop\Advice\Throttle;
+
+class BillingService implements Advised
+{
+    #[Throttle(key: 'charge:{orderId}', max: 10, per: 60)]
+    public function charge(string $orderId, int $amount): array { /* … */ }
+}
+```
+
+`Advised` is a marker **interface**, not a class attribute: the engine inherits it, so a subclass of an advised service keeps its advice without re-declaring anything. An overridden method without an advice attribute is not intercepted; methods it merely inherits still are.
 
 These interceptors require matching advice on each invocation; constructor defaults are
 not used. If advice is missing (for example, `Pipeline::call()` without `advice:`), they
@@ -54,7 +67,7 @@ A placeholder without a matching argument (such as one used with positional argu
 throws a `LogicException` naming the missing parameter instead of sharing one bucket across
 callers.
 
-The proxy path (`#[Advised]` and `registerInterceptor()`) needs no explicit advice map;
+The proxy path (`Advised` and `registerInterceptor()`) needs no explicit advice map;
 parameter names are embedded in the generated class.
 
 Notes:
